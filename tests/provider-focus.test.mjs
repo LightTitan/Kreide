@@ -199,3 +199,18 @@ test('reports whether the user has typed anything', () => {
   assert.equal(pasted.__kreide.used(), true);
   pasted.close();
 });
+test('toggles the Incognito frame recolor on Claude only', () => {
+  const w = page('claude.ai', '<div data-testid="incognito-frame"></div>');
+  w.__kreide.recolorFrame(true);
+  const style = [...w.document.head.querySelectorAll('style')].find(s => s.textContent.includes('incognito-frame'));
+  assert.ok(style);
+  assert.equal(style.media, 'all');
+  w.__kreide.recolorFrame(false);
+  assert.equal(style.media, 'not all');
+  assert.equal(w.document.head.querySelectorAll('style').length, 1);
+  w.close();
+  const chatgpt = page('chatgpt.com');
+  chatgpt.__kreide.recolorFrame(true);
+  assert.equal(chatgpt.document.querySelectorAll('style').length, 0);
+  chatgpt.close();
+});

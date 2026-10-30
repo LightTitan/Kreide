@@ -71,9 +71,15 @@ struct Preferences {
     /// `FRESH_IMMEDIATELY` = as soon as the window hides.
     #[serde(default = "default_fresh_after")]
     fresh_after_minutes: u32,
+    /// Draw Claude's incognito frame in the page's own colours.
+    #[serde(default = "default_recolor_frame")]
+    recolor_incognito_frame: bool,
 }
 fn default_fresh_after() -> u32 {
     15
+}
+fn default_recolor_frame() -> bool {
+    true
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -82,6 +88,7 @@ impl Default for Preferences {
             always_on_top: false,
             shortcut_enabled: true,
             fresh_after_minutes: default_fresh_after(),
+            recolor_incognito_frame: default_recolor_frame(),
         }
     }
 }
@@ -687,16 +694,23 @@ fn set_drop_target(webview: *mut std::ffi::c_void, enabled: bool) {
     }
 }
 
+/// The provider script, set up for the current preferences.
+fn page_script(app: &AppHandle) -> String {
+    let recolor = runtime(app).preferences.lock().unwrap().recolor_incognito_frame;
+    format!("{FOCUS_SCRIPT}\nwindow.__kreide?.recolorFrame({recolor});")
+}
 fn create_view(app: &AppHandle, provider: Provider, url: &str) -> Result<(), String> {
     let window = main_window(app)?;
     let (position, size) = provider_bounds(app)?;
     let popup_app = app.clone();
     let navigation_app = app.clone();
+    let script = page_script(app);
+    let popup_script = script.clone();
     let mut builder = WebviewBuilder::new(
         provider.label(),
         WebviewUrl::External(url.parse().map_err(err)?),
     )
-    .initialization_script(FOCUS_SCRIPT)
+    .initialization_script(&script)
     // Tauri's handler claims every file drop to emit its own event, so the
     // page never receives it. Let WebKit deliver drops to the provider.
     .disable_drag_drop_handler()
@@ -720,7 +734,7 @@ fn create_view(app: &AppHandle, provider: Provider, url: &str) -> Result<(), Str
         .window_features(features)
         .disable_drag_drop_handler()
         .on_navigation(move |url| filter_navigation(&navigation_app, provider, url))
-        .initialization_script(FOCUS_SCRIPT);
+        .initialization_script(&popup_script);
         #[cfg(target_os = "macos")]
         {
             popup = popup
@@ -937,6 +951,10 @@ async fn save_preferences(
     if let Err(error) = persist() {
         let _ = apply(&old);
         return Err(error);
+    }
+    if let Some(view) = app.get_webview(Provider::Claude.label()) {
+        let recolor = preferences.recolor_incognito_frame;
+        let _ = view.eval(format!("window.__kreide && window.__kreide.recolorFrame({recolor})"));
     }
     *runtime(&app).preferences.lock().unwrap() = preferences;
     *runtime(&app).warning.lock().unwrap() = None;
@@ -1388,7 +1406,7 @@ mod tests {
     #[test]
     fn preferences_have_no_conversation_state() {
         let json = serde_json::to_value(Preferences::default()).unwrap();
-        assert_eq!(json.as_object().unwrap().len(), 4);
+        assert_eq!(json.as_object().unwrap().len(), 5);
         assert!(serde_json::from_str::<Preferences>(r#"{"defaultProvider":"chatgpt","alwaysOnTop":false,"shortcutEnabled":true,"url":"https://chatgpt.com/c/123"}"#).is_err());
     }
     #[test]
@@ -1398,5 +1416,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(prefs.fresh_after_minutes, 15);
+        assert!(prefs.recolor_incognito_frame);
     }
 }

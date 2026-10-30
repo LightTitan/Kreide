@@ -16,7 +16,25 @@
   }
   let used = false;
   for (const type of ['input', 'paste', 'drop']) window.addEventListener(type, () => { used = true; }, { capture: true, passive: true });
-  Object.defineProperty(window, '__kreide', { value: Object.freeze({ focus, used: () => used }), writable: false, configurable: false });
+  // Claude's Incognito frame is a clear rounded box whose 100px box-shadow
+  // spread, in the text colour, paints the border; the header text and close
+  // button use inverted colours to sit on it. Kreide can repaint the border in
+  // the theme's raised surface; Settings toggles this through recolorFrame().
+  const frameStyle = document.createElement('style');
+  const close = '.animate-incognito-header-in ~ .draggable-none';
+  frameStyle.textContent = `
+    [data-testid="incognito-frame"] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cds-text-primary) 8%, transparent), 0 0 0 100px var(--cds-surface-2) !important; }
+    .animate-incognito-header-in, ${close} { color: var(--cds-text-secondary) !important; }
+    ${close} * { color: inherit !important; }
+    ${close} button > span > span { background-color: transparent !important; }
+    ${close} button:hover > span > span { background-color: color-mix(in srgb, currentColor 15%, transparent) !important; }`;
+  function recolorFrame(on) {
+    frameStyle.media = on ? 'all' : 'not all';
+    if (location.hostname !== 'claude.ai' || frameStyle.isConnected) return;
+    if (document.head) document.head.append(frameStyle);
+    else document.addEventListener('DOMContentLoaded', () => document.head.append(frameStyle), { once: true });
+  }
+  Object.defineProperty(window, '__kreide', { value: Object.freeze({ focus, used: () => used, recolorFrame }), writable: false, configurable: false });
   // The composer mounts after the page's scripts run: focus it once when it appears.
   document.addEventListener('DOMContentLoaded', () => {
     // Use ChatGPT's own toggle so the chat expands into the available space.
