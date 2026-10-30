@@ -74,11 +74,17 @@ struct Preferences {
     /// Draw Claude's incognito frame in the page's own colours.
     #[serde(default = "default_recolor_frame")]
     recolor_incognito_frame: bool,
+    /// Strip tracking parameters such as utm_source from copied links.
+    #[serde(default = "default_clean_links")]
+    clean_copied_links: bool,
 }
 fn default_fresh_after() -> u32 {
     15
 }
 fn default_recolor_frame() -> bool {
+    true
+}
+fn default_clean_links() -> bool {
     true
 }
 impl Default for Preferences {
@@ -89,6 +95,7 @@ impl Default for Preferences {
             shortcut_enabled: true,
             fresh_after_minutes: default_fresh_after(),
             recolor_incognito_frame: default_recolor_frame(),
+            clean_copied_links: default_clean_links(),
         }
     }
 }
@@ -696,8 +703,11 @@ fn set_drop_target(webview: *mut std::ffi::c_void, enabled: bool) {
 
 /// The provider script, set up for the current preferences.
 fn page_script(app: &AppHandle) -> String {
-    let recolor = runtime(app).preferences.lock().unwrap().recolor_incognito_frame;
-    format!("{FOCUS_SCRIPT}\nwindow.__kreide?.recolorFrame({recolor});")
+    let prefs = runtime(app).preferences.lock().unwrap().clone();
+    let (recolor, clean) = (prefs.recolor_incognito_frame, prefs.clean_copied_links);
+    format!(
+        "{FOCUS_SCRIPT}\nwindow.__kreide?.recolorFrame({recolor});\nwindow.__kreide?.cleanLinks({clean});"
+    )
 }
 fn create_view(app: &AppHandle, provider: Provider, url: &str) -> Result<(), String> {
     let window = main_window(app)?;
@@ -955,6 +965,12 @@ async fn save_preferences(
     if let Some(view) = app.get_webview(Provider::Claude.label()) {
         let recolor = preferences.recolor_incognito_frame;
         let _ = view.eval(format!("window.__kreide && window.__kreide.recolorFrame({recolor})"));
+    }
+    for provider in PROVIDERS {
+        if let Some(view) = app.get_webview(provider.label()) {
+            let clean = preferences.clean_copied_links;
+            let _ = view.eval(format!("window.__kreide && window.__kreide.cleanLinks({clean})"));
+        }
     }
     *runtime(&app).preferences.lock().unwrap() = preferences;
     *runtime(&app).warning.lock().unwrap() = None;
@@ -1406,7 +1422,7 @@ mod tests {
     #[test]
     fn preferences_have_no_conversation_state() {
         let json = serde_json::to_value(Preferences::default()).unwrap();
-        assert_eq!(json.as_object().unwrap().len(), 5);
+        assert_eq!(json.as_object().unwrap().len(), 6);
         assert!(serde_json::from_str::<Preferences>(r#"{"defaultProvider":"chatgpt","alwaysOnTop":false,"shortcutEnabled":true,"url":"https://chatgpt.com/c/123"}"#).is_err());
     }
     #[test]
@@ -1417,5 +1433,6 @@ mod tests {
         .unwrap();
         assert_eq!(prefs.fresh_after_minutes, 15);
         assert!(prefs.recolor_incognito_frame);
+        assert!(prefs.clean_copied_links);
     }
 }

@@ -5,7 +5,7 @@ import { chatgptLogo, claudeLogo } from './logos';
 import './style.css';
 
 type Provider = 'chatgpt' | 'claude';
-type Preferences = { defaultProvider: Provider; alwaysOnTop: boolean; shortcutEnabled: boolean; freshAfterMinutes: number; recolorIncognitoFrame: boolean };
+type Preferences = { defaultProvider: Provider; alwaysOnTop: boolean; shortcutEnabled: boolean; freshAfterMinutes: number; recolorIncognitoFrame: boolean; cleanCopiedLinks: boolean };
 type Snapshot = { preferences: Preferences; activeProvider: Provider | null; loaded: Provider[]; warning: string | null };
 
 const desktop = isTauri();
@@ -19,7 +19,7 @@ const icon = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 let state: Snapshot = {
-  preferences: { defaultProvider: 'chatgpt', alwaysOnTop: false, shortcutEnabled: true, freshAfterMinutes: 15, recolorIncognitoFrame: true },
+  preferences: { defaultProvider: 'chatgpt', alwaysOnTop: false, shortcutEnabled: true, freshAfterMinutes: 15, recolorIncognitoFrame: true, cleanCopiedLinks: true },
   activeProvider: desktop ? null : 'chatgpt', loaded: [], warning: null,
 };
 let error: string | null = null;
@@ -94,7 +94,7 @@ function memoryNote(minutes: number) {
   const time = minutes === 0 ? '' : ` for up to ${minutes < 60 ? `${minutes} min` : `${minutes / 60} ${minutes === 60 ? 'hour' : 'hours'}`}`;
   return `Your chat stays loaded${time} and uses about 500 MB of memory, even while Kreide is hidden in the menu bar.`;
 }
-type Toggle = 'alwaysOnTop' | 'shortcutEnabled' | 'recolorIncognitoFrame';
+type Toggle = 'alwaysOnTop' | 'shortcutEnabled' | 'recolorIncognitoFrame' | 'cleanCopiedLinks';
 function toggle(key: Toggle, label: string) {
   return `<button class="switch" role="switch" aria-label="${label}" aria-checked="${state.preferences[key]}" data-pref="${key}"><span></span></button>`;
 }
@@ -112,6 +112,7 @@ function renderSettings() {
       <div class="row"><div><strong>Global shortcut</strong><p>Show or hide Kreide from anywhere: <kbd>${mac ? '⌘ ⇧ Space' : 'Ctrl Shift Space'}</kbd></p></div>${toggle('shortcutEnabled', 'Global shortcut')}</div>
       <div class="row"><div><strong>Always on top</strong><p>Keep the window above other apps.</p></div>${toggle('alwaysOnTop', 'Always on top')}</div>
       <div class="row"><div><strong>Recolor Incognito frame</strong><p>Match ${names.claude}’s Incognito border to the page’s theme instead of its inverted colours.</p></div>${toggle('recolorIncognitoFrame', 'Recolor Incognito frame')}</div>
+      <div class="row"><div><strong>Clean copied links</strong><p>Remove tracking parameters such as <code>utm_source</code> from links you copy.</p></div>${toggle('cleanCopiedLinks', 'Clean copied links')}</div>
     </section>
     <section class="group">
       ${providers.map(v => `<div class="row"><div><strong>${names[v]} sign-in</strong><p>Sign out and clear this app’s ${names[v]} website data.</p></div>

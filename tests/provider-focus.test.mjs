@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 const script = readFileSync(new URL('../src-tauri/src/provider-focus.js', import.meta.url), 'utf8');
-function page(host = 'chatgpt.com', html = '') {
+function page(host = 'chatgpt.com', html = '', before = () => {}) {
   const dom = new JSDOM(`<body>${html}</body>`, { url: `https://${host}/`, runScripts: 'outside-only' });
+  before(dom.window);
   // jsdom has no layout engine. Mark fixture elements visible unless explicitly hidden.
   dom.window.Element.prototype.getClientRects = function () { return this.closest('[hidden]') ? [] : [{ width: 10, height: 10 }]; };
   dom.window.eval(script);
@@ -213,4 +214,52 @@ test('toggles the Incognito frame recolor on Claude only', () => {
   chatgpt.__kreide.recolorFrame(true);
   assert.equal(chatgpt.document.querySelectorAll('style').length, 0);
   chatgpt.close();
+});
+
+function clipboardPage(host) {
+  const written = [];
+  const w = page(host, '', w => {
+    // jsdom has no async clipboard: record what reaches the original method.
+    w.Clipboard = class { writeText(text) { written.push(text); return Promise.resolve(); } };
+  });
+  return { w, written, clipboard: new w.Clipboard() };
+}
+test('strips tracking parameters from links the page copies', async () => {
+  for (const host of ['chatgpt.com', 'claude.ai']) {
+    const { w, written, clipboard } = clipboardPage(host);
+    await clipboard.writeText('https://www.google.com?utm_source=chatgpt.com');
+    await clipboard.writeText('See [docs](https://a.test/p?id=1&utm_medium=x&fbclid=y#top).');
+    await clipboard.writeText('<a href="https://a.test/?utm_source=claude.ai&amp;q=1">x</a> https://b.test/?q=%20&gclid=1, done');
+    await clipboard.writeText('https://a.test/?q=1&b=2 untouched https://c.test/a(b)');
+    assert.deepEqual(written, [
+      'https://www.google.com',
+      'See [docs](https://a.test/p?id=1#top).',
+      '<a href="https://a.test/?q=1">x</a> https://b.test/?q=%20, done',
+      'https://a.test/?q=1&b=2 untouched https://c.test/a(b)',
+    ]);
+    w.close();
+  }
+});
+test('strips site-specific share tags only on their own sites', async () => {
+  const { w, written, clipboard } = clipboardPage('claude.ai');
+  await clipboard.writeText('https://youtu.be/abc?si=XyZ&t=42 https://open.spotify.com/track/1?si=a1 https://example.com/?si=keep');
+  await clipboard.writeText('https://a.test/?FBCLID=1&ScCid=2&id=3 https://x.com/u/status/1?ref_src=twsrc https://a.test/?var=1');
+  assert.deepEqual(written, [
+    'https://youtu.be/abc?t=42 https://open.spotify.com/track/1 https://example.com/?si=keep',
+    'https://a.test/?id=3 https://x.com/u/status/1 https://a.test/?var=1',
+  ]);
+  w.close();
+});
+test('leaves copied links alone when cleaning is off', async () => {
+  const { w, written, clipboard } = clipboardPage('chatgpt.com');
+  w.__kreide.cleanLinks(false);
+  await clipboard.writeText('https://www.google.com?utm_source=chatgpt.com');
+  assert.deepEqual(written, ['https://www.google.com?utm_source=chatgpt.com']);
+  w.close();
+});
+test('cleans a link before the native Copy Link menu reads it', () => {
+  const w = page('chatgpt.com', '<a href="https://www.google.com/?utm_source=chatgpt.com"><span>Google</span></a>');
+  w.document.querySelector('span').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true }));
+  assert.equal(w.document.querySelector('a').href, 'https://www.google.com/');
+  w.close();
 });
