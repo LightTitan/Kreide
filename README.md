@@ -3,9 +3,9 @@
 </p>
 
 <h1 align="center">Kreide</h1>
-<p align="center">Temporary chats with ChatGPT and Claude, accessible from your desktop.</p>
+<p align="center">Temporary chats with ChatGPT, Claude, and Gemini, accessible from your desktop.</p>
 
-Kreide is a lightweight desktop app for quick, temporary conversations with ChatGPT and Claude. It stays in your menu bar or system tray, reducing the wait for desktop apps to launch and the need to select Temporary or Incognito mode for every conversation.
+Kreide is a lightweight desktop app for quick, temporary conversations with ChatGPT, Claude, and Gemini. It stays in your menu bar or system tray, reducing the wait for desktop apps to launch and the need to select Temporary or Incognito mode for every conversation.
 
 Use your existing accounts and subscriptions. No API key is required.
 
@@ -17,7 +17,7 @@ Use your existing accounts and subscriptions. No API key is required.
 
 ## Usage
 
-Select ChatGPT or Claude and sign in within Kreide. Press ⌘⇧Space on macOS or Ctrl+Shift+Space on Windows and Linux to show or hide the window.
+Select ChatGPT, Claude, or Gemini and sign in within Kreide. Press ⌘⇧Space on macOS or Ctrl+Shift+Space on Windows and Linux to show or hide the window.
 
 Closing the window keeps Kreide running in the background. Press ⌘⇧W on macOS or Ctrl+Shift+W on Windows and Linux (Chat → End Chat and Close) to immediately end the chat, close its webviews, and release the main window, regardless of the chat timeout. Your sign-in is preserved; reopening Kreide starts a fresh chat. Memory reclamation is managed by the operating system, not a secure memory wipe. Select Quit Kreide from the tray menu to exit. Settings include the default provider, chat timeout, and window preferences.
 
@@ -48,7 +48,7 @@ The unsigned macOS application is generated at `src-tauri/target/release/bundle/
 
 Kreide stores login data locally and does not save chat transcripts. Select Reset website data to clear a provider's local profile.
 
-Conversations use [ChatGPT Temporary Chat](https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt) or [Claude Incognito](https://support.claude.com/en/articles/12260368-use-incognito-chats) and follow the provider's retention policies. Mode detection depends on the English website interface and may require updates when the provider changes its layout.
+Conversations use [ChatGPT Temporary Chat](https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt), [Claude Incognito](https://support.claude.com/en/articles/12260368-use-incognito-chats), or [Gemini Temporary Chat](https://support.google.com/gemini) and follow the provider's retention policies. Mode detection depends on the English website interface and may require updates when the provider changes its layout.
 
 ## Development
 

@@ -31,6 +31,7 @@ body[data-provider="claude"] { --bg: #faf9f5; --raised: #ffffff; }
     --accent: #ececec;
   }
   body[data-provider="claude"] { --bg: #262624; --raised: #3d3d3a; }
+  body[data-provider="gemini"] { --bg: #1b1c1d; --raised: #333537; }
 }
 
 * { box-sizing: border-box; }
@@ -59,6 +60,10 @@ svg { display: block; }
 .switcher button:hover { color: var(--fg); }
 .switcher button[aria-selected="true"] { background: var(--raised); color: var(--fg); box-shadow: var(--raised-shadow); }
 .switcher button[data-provider="claude"][aria-selected="true"] svg { color: #d97757; }
+.switcher button[data-provider="gemini"][aria-selected="true"] svg { color: #4285f4; }
+@media (prefers-color-scheme: dark) {
+  .switcher button[data-provider="gemini"][aria-selected="true"] svg { color: #8ab4f8; }
+}
 
 .icon-button {
   width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 7px;

@@ -1,25 +1,25 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createIcons, SquarePen, Settings, RotateCw, CircleAlert } from 'lucide';
-import { chatgptLogo, claudeLogo } from './logos';
+import { chatgptLogo, claudeLogo, geminiLogo } from './logos';
 import './style.css';
 
-type Provider = 'chatgpt' | 'claude';
-type Preferences = { defaultProvider: Provider; alwaysOnTop: boolean; shortcutEnabled: boolean; freshAfterMinutes: number; recolorIncognitoFrame: boolean; cleanCopiedLinks: boolean };
+type Provider = 'chatgpt' | 'claude' | 'gemini';
+type Preferences = { defaultProvider: Provider; alwaysOnTop: boolean; shortcutEnabled: boolean; freshAfterMinutes: number; recolorIncognitoFrame: boolean; cleanCopiedLinks: boolean; autoHideSidebar: boolean; rememberGeminiMode: boolean };
 type Snapshot = { preferences: Preferences; activeProvider: Provider | null; loaded: Provider[]; warning: string | null };
 
 const desktop = isTauri();
 const mac = navigator.platform.includes('Mac');
 const mod = mac ? '⌘' : 'Ctrl+';
-const names: Record<Provider, string> = { chatgpt: 'ChatGPT', claude: 'Claude' };
-const logos: Record<Provider, string> = { chatgpt: chatgptLogo, claude: claudeLogo };
-const providers: Provider[] = ['chatgpt', 'claude'];
+const names: Record<Provider, string> = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini' };
+const logos: Record<Provider, string> = { chatgpt: chatgptLogo, claude: claudeLogo, gemini: geminiLogo };
+const providers: Provider[] = ['chatgpt', 'claude', 'gemini'];
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const icon = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 let state: Snapshot = {
-  preferences: { defaultProvider: 'chatgpt', alwaysOnTop: false, shortcutEnabled: true, freshAfterMinutes: 15, recolorIncognitoFrame: true, cleanCopiedLinks: true },
+  preferences: { defaultProvider: 'chatgpt', alwaysOnTop: false, shortcutEnabled: true, freshAfterMinutes: 15, recolorIncognitoFrame: true, cleanCopiedLinks: true, autoHideSidebar: true, rememberGeminiMode: true },
   activeProvider: desktop ? null : 'chatgpt', loaded: [], warning: null,
 };
 let error: string | null = null;
@@ -44,17 +44,19 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 function renderMain() {
   const active = state.activeProvider;
+  const loaded = !!active && state.loaded.includes(active);
   document.body.dataset.provider = active ?? '';
+  const stage = error
+    ? `<div class="message">${icon('circle-alert')}<p>${escape(error)}</p><button class="button" id="retry-open">${icon('rotate-cw')} Try again</button></div>`
+    : !desktop ? `<div class="message"><p>Browser preview: run <code>npm run desktop</code> to load the chats.</p></div>`
+    : loaded ? ''
+    : `<div class="message"><span class="spinner large"></span><p>Opening ${active ? names[active] : 'chat'}…</p></div>`;
   app.innerHTML = `<header class="toolbar" data-tauri-drag-region>
       <nav class="switcher" role="tablist" aria-label="AI provider">${providers.map((p, i) => `<button role="tab" data-provider="${p}" aria-selected="${active === p}" title="${names[p]} (${mod}${i + 1})">${logos[p]}<span>${names[p]}</span></button>`).join('')}</nav>
       <div class="spacer" data-tauri-drag-region></div>
       <button class="icon-button" id="new-chat" title="New temporary chat (${mod}N)" aria-label="New chat">${icon('square-pen')}</button>
       <button class="icon-button" id="settings" title="Settings (${mod},)" aria-label="Settings">${icon('settings')}</button>
-    </header>
-    <main class="stage">${error
-      ? `<div class="message">${icon('circle-alert')}<p>${escape(error)}</p><button class="button" id="retry-open">${icon('rotate-cw')} Try again</button></div>`
-      : desktop ? `<div class="message"><span class="spinner large"></span><p>Opening ${active ? names[active] : 'chat'}…</p></div>`
-      : `<div class="message"><p>Browser preview: run <code>npm run desktop</code> to load the chats.</p></div>`}</main>`;
+    </header>${stage ? `<main class="stage">${stage}</main>` : ''}`;
   createIcons({ icons: { SquarePen, Settings, RotateCw, CircleAlert }, attrs: { 'stroke-width': 1.75 } });
   document.querySelectorAll<HTMLButtonElement>('[data-provider]').forEach(el => el.addEventListener('click', () => {
     const provider = el.dataset.provider as Provider;
@@ -94,7 +96,7 @@ function memoryNote(minutes: number) {
   const time = minutes === 0 ? '' : ` for up to ${minutes < 60 ? `${minutes} min` : `${minutes / 60} ${minutes === 60 ? 'hour' : 'hours'}`}`;
   return `Your chat stays loaded${time} and uses about 500 MB of memory, even while Kreide is hidden in the menu bar.`;
 }
-type Toggle = 'alwaysOnTop' | 'shortcutEnabled' | 'recolorIncognitoFrame' | 'cleanCopiedLinks';
+type Toggle = 'alwaysOnTop' | 'shortcutEnabled' | 'recolorIncognitoFrame' | 'cleanCopiedLinks' | 'autoHideSidebar' | 'rememberGeminiMode';
 function toggle(key: Toggle, label: string) {
   return `<button class="switch" role="switch" aria-label="${label}" aria-checked="${state.preferences[key]}" data-pref="${key}"><span></span></button>`;
 }
@@ -111,6 +113,8 @@ function renderSettings() {
     <section class="group">
       <div class="row"><div><strong>Global shortcut</strong><p>Show or hide Kreide from anywhere: <kbd>${mac ? '⌘ ⇧ Space' : 'Ctrl Shift Space'}</kbd></p></div>${toggle('shortcutEnabled', 'Global shortcut')}</div>
       <div class="row"><div><strong>Always on top</strong><p>Keep the window above other apps.</p></div>${toggle('alwaysOnTop', 'Always on top')}</div>
+      <div class="row"><div><strong>Auto-hide sidebar</strong><p>Collapse the sidebar automatically when opening a chat.</p></div>${toggle('autoHideSidebar', 'Auto-hide sidebar')}</div>
+      <div class="row"><div><strong>Remember ${names.gemini} model</strong><p>Reselect the model and thinking level you last chose in ${names.gemini} when a new chat opens.</p></div>${toggle('rememberGeminiMode', `Remember ${names.gemini} model`)}</div>
       <div class="row"><div><strong>Recolor Incognito frame</strong><p>Match ${names.claude}’s Incognito border to the page’s theme instead of its inverted colours.</p></div>${toggle('recolorIncognitoFrame', 'Recolor Incognito frame')}</div>
       <div class="row"><div><strong>Clean copied links</strong><p>Remove tracking parameters such as <code>utm_source</code> from links you copy.</p></div>${toggle('cleanCopiedLinks', 'Clean copied links')}</div>
     </section>
@@ -118,7 +122,7 @@ function renderSettings() {
       ${providers.map(v => `<div class="row"><div><strong>${names[v]} sign-in</strong><p>Sign out and clear this app’s ${names[v]} website data.</p></div>
         <button class="button ${confirmReset === v ? 'danger' : ''}" data-reset="${v}">${confirmReset === v ? 'Click to confirm' : 'Sign out'}</button></div>`).join('')}
     </section>
-    <p class="footnote">Kreide keeps no chat history. Chats use ${names.chatgpt} Temporary Chat and ${names.claude} Incognito, under those services’ own retention rules.</p>
+    <p class="footnote">Kreide keeps no chat history. Chats use ${names.chatgpt} Temporary Chat, ${names.claude} Incognito, and ${names.gemini} Temporary Chat, under those services’ own retention rules.</p>
   </main>`;
   document.querySelectorAll<HTMLButtonElement>('[data-default]').forEach(el => el.addEventListener('click', () => { void save({ defaultProvider: el.dataset.default as Provider }); }));
   document.querySelector<HTMLSelectElement>('#fresh')!.addEventListener('change', e => { void save({ freshAfterMinutes: Number((e.target as HTMLSelectElement).value) }); });

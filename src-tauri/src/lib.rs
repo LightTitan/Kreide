@@ -31,7 +31,7 @@ const FOCUS_SCRIPT: &str = include_str!("provider-focus.js");
 // doesn't depend on a separate network fetch or a guessed country-code pattern.
 // Source/update URL: https://www.google.com/supported_domains
 const GOOGLE_DOMAINS: &str = include_str!("google-domains.txt");
-const PROVIDERS: [Provider; 2] = [Provider::Chatgpt, Provider::Claude];
+const PROVIDERS: [Provider; 3] = [Provider::Chatgpt, Provider::Claude, Provider::Gemini];
 /// `fresh_after_minutes` value that ends the chat as soon as the window hides.
 const FRESH_IMMEDIATELY: u32 = u32::MAX;
 
@@ -40,24 +40,28 @@ const FRESH_IMMEDIATELY: u32 = u32::MAX;
 enum Provider {
     Chatgpt,
     Claude,
+    Gemini,
 }
 impl Provider {
     fn label(self) -> &'static str {
         match self {
             Self::Chatgpt => "chatgpt",
             Self::Claude => "claude",
+            Self::Gemini => "gemini",
         }
     }
     fn url(self) -> &'static str {
         match self {
             Self::Chatgpt => "https://chatgpt.com/?temporary-chat=true",
             Self::Claude => "https://claude.ai/new?incognito",
+            Self::Gemini => "https://gemini.google.com/app",
         }
     }
     fn store(self) -> [u8; 16] {
         match self {
             Self::Chatgpt => *b"kreide-chatgpt01",
             Self::Claude => *b"kreide-claude001",
+            Self::Gemini => *b"kreide-gemini001",
         }
     }
 }
@@ -77,6 +81,12 @@ struct Preferences {
     /// Strip tracking parameters such as utm_source from copied links.
     #[serde(default = "default_clean_links")]
     clean_copied_links: bool,
+    /// Collapse the provider sidebar automatically when opening a chat.
+    #[serde(default = "default_auto_hide_sidebar")]
+    auto_hide_sidebar: bool,
+    /// Restore the user's last Gemini model and thinking level in fresh chats.
+    #[serde(default = "default_remember_gemini_mode")]
+    remember_gemini_mode: bool,
 }
 fn default_fresh_after() -> u32 {
     15
@@ -85,6 +95,12 @@ fn default_recolor_frame() -> bool {
     true
 }
 fn default_clean_links() -> bool {
+    true
+}
+fn default_auto_hide_sidebar() -> bool {
+    true
+}
+fn default_remember_gemini_mode() -> bool {
     true
 }
 impl Default for Preferences {
@@ -96,6 +112,8 @@ impl Default for Preferences {
             fresh_after_minutes: default_fresh_after(),
             recolor_incognito_frame: default_recolor_frame(),
             clean_copied_links: default_clean_links(),
+            auto_hide_sidebar: default_auto_hide_sidebar(),
+            remember_gemini_mode: default_remember_gemini_mode(),
         }
     }
 }
@@ -570,21 +588,29 @@ fn allowed_navigation(url: &tauri::Url) -> bool {
         return false;
     }
     let host = url.host_str().unwrap_or_default();
-    // Google sign-in uses regional account frames as well as accounts.google.com.
-    // Match the exact accounts host on every published Google domain, including
-    // multi-label suffixes such as google.co.uk and google.com.au.
+    // Google sign-in and consent use regional hosts as well as .com.
+    // Match exact accounts/consent hosts on every published Google domain,
+    // including multi-label suffixes such as google.co.uk and google.com.au.
     if host
         .strip_prefix("accounts.")
+        .or_else(|| host.strip_prefix("consent."))
         .is_some_and(|domain| GOOGLE_DOMAINS.lines().any(|known| known == domain))
     {
         return true;
     }
-    // Google's password step can depend on reCAPTCHA subframes. The native
-    // navigation callback also filters iframes, so allowing accounts.google.com
-    // alone is insufficient. Keep these exceptions limited to reCAPTCHA paths.
+    // Google's verification and password steps can depend on reCAPTCHA
+    // subframes and /sorry/ challenge redirects. Keep these exceptions limited
+    // to those exact paths.
     // https://developers.google.com/recaptcha/docs/faq
     if matches!(host, "www.google.com" | "www.recaptcha.net")
         && url.path().starts_with("/recaptcha/")
+    {
+        return true;
+    }
+    if host
+        .strip_prefix("www.")
+        .is_some_and(|domain| GOOGLE_DOMAINS.lines().any(|known| known == domain))
+        && url.path().starts_with("/sorry/")
     {
         return true;
     }
@@ -594,6 +620,10 @@ fn allowed_navigation(url: &tauri::Url) -> bool {
         "claude.ai",
         "claude.com",
         "anthropic.com",
+        "gemini.google.com",
+        "ogs.google.com",
+        "apis.google.com",
+        "accounts.youtube.com",
         "appleid.apple.com",
         "account.apple.com",
         "login.microsoftonline.com",
@@ -704,9 +734,14 @@ fn set_drop_target(webview: *mut std::ffi::c_void, enabled: bool) {
 /// The provider script, set up for the current preferences.
 fn page_script(app: &AppHandle) -> String {
     let prefs = runtime(app).preferences.lock().unwrap().clone();
-    let (recolor, clean) = (prefs.recolor_incognito_frame, prefs.clean_copied_links);
+    let (recolor, clean, hide, remember) = (
+        prefs.recolor_incognito_frame,
+        prefs.clean_copied_links,
+        prefs.auto_hide_sidebar,
+        prefs.remember_gemini_mode,
+    );
     format!(
-        "{FOCUS_SCRIPT}\nwindow.__kreide?.recolorFrame({recolor});\nwindow.__kreide?.cleanLinks({clean});"
+        "{FOCUS_SCRIPT}\nwindow.__kreide?.recolorFrame({recolor});\nwindow.__kreide?.cleanLinks({clean});\nwindow.__kreide?.hideSidebar({hide});\nwindow.__kreide?.rememberMode({remember});"
     )
 }
 fn create_view(app: &AppHandle, provider: Provider, url: &str) -> Result<(), String> {
@@ -966,10 +1001,19 @@ async fn save_preferences(
         let recolor = preferences.recolor_incognito_frame;
         let _ = view.eval(format!("window.__kreide && window.__kreide.recolorFrame({recolor})"));
     }
+    if let Some(view) = app.get_webview(Provider::Gemini.label()) {
+        let remember = preferences.remember_gemini_mode;
+        let _ = view.eval(format!(
+            "window.__kreide && window.__kreide.rememberMode({remember})"
+        ));
+    }
     for provider in PROVIDERS {
         if let Some(view) = app.get_webview(provider.label()) {
             let clean = preferences.clean_copied_links;
-            let _ = view.eval(format!("window.__kreide && window.__kreide.cleanLinks({clean})"));
+            let hide = preferences.auto_hide_sidebar;
+            let _ = view.eval(format!(
+                "window.__kreide && (window.__kreide.cleanLinks({clean}), window.__kreide.hideSidebar({hide}))"
+            ));
         }
     }
     *runtime(&app).preferences.lock().unwrap() = preferences;
@@ -986,7 +1030,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     }
     tauri::WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html#settings".into()))
         .title("Settings")
-        .inner_size(440.0, 640.0)
+        .inner_size(480.0, 800.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
@@ -1012,6 +1056,10 @@ fn handle_menu(app: &AppHandle, id: &str) {
         "claude" => {
             show(app);
             select(app, Provider::Claude)
+        }
+        "gemini" => {
+            show(app);
+            select(app, Provider::Gemini)
         }
         "reload" => runtime(app)
             .active
@@ -1082,6 +1130,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &sep()?,
             &item("chatgpt", "ChatGPT", "CmdOrCtrl+1")?,
             &item("claude", "Claude", "CmdOrCtrl+2")?,
+            &item("gemini", "Gemini", "CmdOrCtrl+3")?,
             &sep()?,
             &item("reload", "Reload Page", "CmdOrCtrl+R")?,
         ],
@@ -1192,6 +1241,7 @@ pub fn run() {
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, "chatgpt", "ChatGPT", true, None::<&str>)?,
                     &MenuItem::with_id(app, "claude", "Claude", true, None::<&str>)?,
+                    &MenuItem::with_id(app, "gemini", "Gemini", true, None::<&str>)?,
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?,
                     &MenuItem::with_id(app, "quit", "Quit Kreide", true, None::<&str>)?,
@@ -1320,40 +1370,58 @@ mod tests {
             "https://chatgpt.com/",
             "https://auth.openai.com/",
             "https://claude.ai/new?incognito",
+            "https://gemini.google.com/app",
+            "https://ogs.google.com/widget/app",
+            "https://apis.google.com/",
+            "https://accounts.youtube.com/accounts/CheckConnection",
             "https://accounts.google.com/",
+            "https://consent.google.com/",
+            "https://consent.google.co.uk/",
             "https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox-invisible",
             "https://challenges.cloudflare.com/turnstile/v0/iframe",
             "about:srcdoc",
         ] {
-            assert!(allowed_navigation(&url.parse().unwrap()));
+            assert!(allowed_navigation(&url.parse().unwrap()), "{url}");
         }
         for url in [
             "http://chatgpt.com",
             "https://chatgpt.com.evil.test",
             "https://evilclaude.ai",
+            "http://gemini.google.com/app",
+            "https://gemini.google.com.evil.test/",
+            "https://evilgemini.google.com/",
+            "https://ogs.google.com.evil.test/",
             "https://hcaptcha.com.evil.test/",
             "https://challenges.cloudflare.com.evil.test/",
             "https://unrelated.cloudflare.com/",
             "https://accounts.google.com.evil.test/",
             "https://evilaccounts.google.com/",
+            "https://consent.google.com.evil.test/",
+            "https://evilconsent.google.com/",
             "https://www.google.com/",
             "http://accounts.google.com/",
             "file:///etc/passwd",
             "tauri://localhost",
         ] {
-            assert!(!allowed_navigation(&url.parse().unwrap()));
+            assert!(!allowed_navigation(&url.parse().unwrap()), "{url}");
         }
     }
     #[test]
     fn google_accounts_support_every_published_region_with_exact_hosts() {
         for domain in GOOGLE_DOMAINS.lines() {
-            let allowed = format!("https://accounts.{domain}/CheckConnection?test=1");
-            assert!(allowed_navigation(&allowed.parse().unwrap()), "{allowed}");
+            for prefix in ["accounts", "consent"] {
+                let allowed = format!("https://{prefix}.{domain}/CheckConnection?test=1");
+                assert!(allowed_navigation(&allowed.parse().unwrap()), "{allowed}");
+                for blocked in [
+                    format!("http://{prefix}.{domain}/"),
+                    format!("https://{prefix}.{domain}.evil.test/"),
+                    format!("https://evil{prefix}.{domain}/"),
+                    format!("https://evil.{prefix}.{domain}/"),
+                ] {
+                    assert!(!allowed_navigation(&blocked.parse().unwrap()), "{blocked}");
+                }
+            }
             for blocked in [
-                format!("http://accounts.{domain}/"),
-                format!("https://accounts.{domain}.evil.test/"),
-                format!("https://evilaccounts.{domain}/"),
-                format!("https://evil.accounts.{domain}/"),
                 format!("https://www.{domain}/"),
                 format!("https://{domain}/"),
             ] {
@@ -1387,14 +1455,25 @@ mod tests {
             }
         }
         for url in [
+            "https://www.google.com/sorry/index?continue=https://gemini.google.com/app",
+            "https://www.google.co.uk/sorry/index?continue=https://gemini.google.com/app",
+        ] {
+            assert!(allowed_navigation(&url.parse().unwrap()), "{url}");
+        }
+        for url in [
             "http://www.google.com/recaptcha/api2/anchor",
+            "http://www.google.com/sorry/index",
             "https://www.google.com/",
             "https://www.google.com/search?q=recaptcha",
             "https://www.google.com/recaptcha-evil/anchor",
             "https://www.google.com/recaptcha/../search",
+            "https://www.google.com/sorry-evil/index",
+            "https://www.google.com/sorry/../search",
             "https://www.google.com.evil.test/recaptcha/api2/anchor",
+            "https://www.google.com.evil.test/sorry/index",
             "https://www.recaptcha.net.evil.test/recaptcha/api2/anchor",
             "https://www.recaptcha.net/other",
+            "https://www.recaptcha.net/sorry/index",
             "https://evil.test/recaptcha/api2/anchor",
         ] {
             assert!(!allowed_navigation(&url.parse().unwrap()), "{url}");
@@ -1416,13 +1495,26 @@ mod tests {
     }
     #[test]
     fn provider_profiles_are_distinct() {
-        assert_ne!(Provider::Chatgpt.store(), Provider::Claude.store());
-        assert_ne!(Provider::Chatgpt.label(), Provider::Claude.label());
+        for (i, a) in PROVIDERS.iter().enumerate() {
+            assert!(allowed_navigation(&a.url().parse().unwrap()), "{}", a.url());
+            for b in &PROVIDERS[i + 1..] {
+                assert_ne!(a.store(), b.store());
+                assert_ne!(a.label(), b.label());
+            }
+        }
+    }
+    #[test]
+    fn gemini_preference_deserializes() {
+        let prefs: Preferences = serde_json::from_str(
+            r#"{"defaultProvider":"gemini","alwaysOnTop":false,"shortcutEnabled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(prefs.default_provider, Provider::Gemini);
     }
     #[test]
     fn preferences_have_no_conversation_state() {
         let json = serde_json::to_value(Preferences::default()).unwrap();
-        assert_eq!(json.as_object().unwrap().len(), 6);
+        assert_eq!(json.as_object().unwrap().len(), 8);
         assert!(serde_json::from_str::<Preferences>(r#"{"defaultProvider":"chatgpt","alwaysOnTop":false,"shortcutEnabled":true,"url":"https://chatgpt.com/c/123"}"#).is_err());
     }
     #[test]
@@ -1434,5 +1526,7 @@ mod tests {
         assert_eq!(prefs.fresh_after_minutes, 15);
         assert!(prefs.recolor_incognito_frame);
         assert!(prefs.clean_copied_links);
+        assert!(prefs.auto_hide_sidebar);
+        assert!(prefs.remember_gemini_mode);
     }
 }
